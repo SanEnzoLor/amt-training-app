@@ -195,7 +195,7 @@ PCL5_CRITERION_A_PROMPT = (
     "- Assistendo a un evento o gli eventi verificati ad altri.\n"
     "- Apprendendo che l'evento è accaduto a un parente o a un amico stretto.\n"
     "- Sperimentando un'esposizione ripetuta a dettagli estremi di eventi non noti verificati ad altri "
-    "(e.g., i primi soccorcorritori che raccolgono parti di corpi; gli agenti di polizia ripetutamente esposti a dettagli di abusi su minori)."
+    "(e.g., i primi soccorritori che raccolgono parti di corpi; gli agenti di polizia ripetutamente esposti a dettagli di abusi su minori)."
 )
 PCL5_INTRO = (
     "Qui sotto viene riportata una lista di problemi che talvolta le persone presentano in risposta a esperienze "
