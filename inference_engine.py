@@ -1,5 +1,6 @@
 import gc
 import os
+import shutil
 from datetime import datetime, date, timedelta
 import numpy as np
 import pandas as pd
@@ -7,7 +8,6 @@ import requests
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-import pytorch_lightning as pl
 import spacy
 from spacy.matcher import Matcher
 from huggingface_hub import hf_hub_download
@@ -15,9 +15,9 @@ from transformers import AutoConfig, AutoModelForSequenceClassification, AutoTok
 
 from config import FOLD_CHECKPOINT_FILES
 
-LOCAL_CACHE_DIR = "/tmp/hf_cache"
-os.makedirs(LOCAL_CACHE_DIR, exist_ok=True)
-os.environ["HF_HOME"] = LOCAL_CACHE_DIR
+DISK_CACHE_DIR = os.path.join(os.getcwd(), ".hf_model_cache")
+os.makedirs(DISK_CACHE_DIR, exist_ok=True)
+os.environ["HF_HOME"] = DISK_CACHE_DIR
 
 AMT_LABEL_MAP = {
     'SPECIFICA': 0,
@@ -29,60 +29,11 @@ AMT_LABEL_MAP = {
 ID_TO_LABEL = {v: k for k, v in AMT_LABEL_MAP.items()}
 
 
-class FocalLoss(nn.Module):
-    def __init__(self, alpha=None, gamma=2.0, reduction='mean'):
-        super().__init__()
-        if alpha is not None:
-            if not isinstance(alpha, torch.Tensor):
-                alpha = torch.tensor(alpha, dtype=torch.float32)
-            self.register_buffer('alpha', alpha)
-        else:
-            self.alpha = None
-        self.gamma = gamma
-        self.reduction = reduction
-
-    def forward(self, inputs, targets):
-        ce_loss = F.cross_entropy(inputs, targets, reduction='none')
-        pt = torch.exp(-ce_loss)
-        focal = ((1 - pt) ** self.gamma) * ce_loss
-        if self.alpha is not None:
-            focal = self.alpha[targets] * focal
-        return focal.mean() if self.reduction == 'mean' else focal
-
-
-class BERTAMTClassifier(pl.LightningModule):
-    def __init__(
-        self,
-        model_name="dbmdz/bert-base-italian-uncased",
-        num_classes=5,
-        lr=2e-5,
-        use_soft_labels=False,
-        soft_loss_type="soft_focal",
-        class_weights=None,
-        freeze_encoder_layers=0,
-        gamma=1.5,
-        warmup=0.2,
-    ):
-        super().__init__()
-        self.save_hyperparameters(ignore=['class_weights'])
-        self.num_classes = num_classes
-        self.use_soft_labels = use_soft_labels
-        if class_weights is not None:
-            self.register_buffer('class_weights', class_weights)
-        else:
-            self.register_buffer('class_weights', torch.ones(num_classes, dtype=torch.float32))
-        self.focal_loss_fn = FocalLoss(alpha=self.class_weights, gamma=gamma)
-        self.config = AutoConfig.from_pretrained(model_name, num_labels=num_classes, cache_dir=LOCAL_CACHE_DIR)
-        self.bert = AutoModelForSequenceClassification.from_config(self.config)
-
-    def forward(self, input_ids, attention_mask):
-        return self.bert(input_ids=input_ids, attention_mask=attention_mask)
-
-
 class AMTSoftEnsembleEvaluator:
     """
-    Scarica i 5 checkpoint dal repository privato Hugging Face Hub e applica
-    la quantizzazione dinamica int8 su CPU per restare entro ~600 MB di RAM su Streamlit Cloud.
+    Scarica un fold alla volta su disco locale, estrae con mmap=True i soli pesi BERT
+    (ignorando gli optimizer_states del .ckpt), quantizza in int8 su CPU ed elimina
+    subito il file .ckpt temporaneo per restare sotto il limite di RAM di Streamlit Cloud.
     """
     def __init__(
         self,
@@ -91,30 +42,61 @@ class AMTSoftEnsembleEvaluator:
         model_name: str = "dbmdz/bert-base-italian-uncased",
         max_len: int = 512,
         confidence_threshold: float = 0.55,
+        progress_callback=None,
     ):
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         self.max_len = max_len
         self.confidence_threshold = confidence_threshold
-        self.tokenizer = AutoTokenizer.from_pretrained(model_name, cache_dir=LOCAL_CACHE_DIR)
+        self.tokenizer = AutoTokenizer.from_pretrained(model_name, cache_dir=DISK_CACHE_DIR)
+        base_config = AutoConfig.from_pretrained(
+            model_name,
+            num_labels=len(AMT_LABEL_MAP),
+            output_attentions=False,
+            output_hidden_states=False,
+            cache_dir=DISK_CACHE_DIR,
+        )
 
+        staging_dir = os.path.join(os.getcwd(), ".ckpt_staging")
         self.models = []
-        for ckpt_rel_path in FOLD_CHECKPOINT_FILES:
+        total_folds = len(FOLD_CHECKPOINT_FILES)
+
+        for idx, ckpt_rel_path in enumerate(FOLD_CHECKPOINT_FILES, start=1):
+            if progress_callback is not None:
+                progress_callback(idx, total_folds)
+
+            shutil.rmtree(staging_dir, ignore_errors=True)
+            os.makedirs(staging_dir, exist_ok=True)
+
             local_ckpt = hf_hub_download(
                 repo_id=hf_repo_id,
                 filename=ckpt_rel_path,
                 token=hf_token,
-                cache_dir=LOCAL_CACHE_DIR,
+                local_dir=staging_dir,
             )
-            model = BERTAMTClassifier.load_from_checkpoint(local_ckpt, strict=True, map_location="cpu")
-            model.eval()
-            model.freeze()
+
+            raw_ckpt = torch.load(local_ckpt, map_location="cpu", mmap=True, weights_only=False)
+            state_dict = raw_ckpt.get("state_dict", raw_ckpt)
+            bert_sd = {k[5:]: v for k, v in state_dict.items() if k.startswith("bert.")}
+
+            bert_model = AutoModelForSequenceClassification.from_config(base_config)
+            missing, unexpected = bert_model.load_state_dict(bert_sd, strict=False)
+            unexpected = [k for k in unexpected if "position_ids" not in k]
+            if missing or unexpected:
+                raise RuntimeError(f"Errore chiavi state_dict fold {idx}: missing={missing}, unexpected={unexpected}")
+
+            del bert_sd, state_dict, raw_ckpt
+            gc.collect()
+            shutil.rmtree(staging_dir, ignore_errors=True)
+
+            bert_model.eval()
             if self.device.type == "cpu":
-                model.bert = torch.quantization.quantize_dynamic(
-                    model.bert, {torch.nn.Linear}, dtype=torch.qint8
+                bert_model = torch.quantization.quantize_dynamic(
+                    bert_model, {torch.nn.Linear}, dtype=torch.qint8
                 )
             else:
-                model.to(self.device)
-            self.models.append(model)
+                bert_model.to(self.device)
+
+            self.models.append(bert_model)
             gc.collect()
 
     def _tokenize(self, text: str):
@@ -165,13 +147,12 @@ class AMTSoftEnsembleEvaluator:
             sum_mask = torch.clamp(mask_exp.sum(dim=1), min=1e-9)
             fold_vecs = []
             for model in self.models:
-                base_enc = getattr(model.bert, model.bert.base_model_prefix)
+                base_enc = getattr(model, model.base_model_prefix)
                 hidden = base_enc(input_ids=input_ids, attention_mask=attention_mask).last_hidden_state
                 pooled = torch.sum(hidden * mask_exp, dim=1) / sum_mask
                 fold_vecs.append(F.normalize(pooled, p=2, dim=-1))
             embs.append(F.normalize(torch.mean(torch.stack(fold_vecs, dim=0), dim=0), p=2, dim=-1))
         return round(float(F.cosine_similarity(embs[0], embs[1], dim=-1).item()), 4)
-
 
 class CloudWhisperTranscriber:
     """
