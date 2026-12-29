@@ -1,3 +1,5 @@
+import glob
+import os
 from datetime import datetime
 import streamlit as st
 
@@ -11,7 +13,6 @@ BDI2_INTRO = (
     "Non soffermarti troppo su ogni affermazione: la prima risposta è spesso la più accurata."
 )
 
-# Formato opzioni: (codice_opzione, punteggio_numerico, testo)
 BDI2_ITEMS = [
     ("BDI_01", "1. Tristezza", [
         ("0", 0, "Non mi sento triste."),
@@ -185,7 +186,7 @@ RRS_BROODING_IDX = {"RRS_05", "RRS_10", "RRS_13", "RRS_15", "RRS_16"}
 RRS_REFLECTION_IDX = {"RRS_07", "RRS_11", "RRS_12", "RRS_20", "RRS_21"}
 
 # ==========================================
-# 3. PCL-5 (Criterio A + 20 item, scala 0-4 sull'ultima settimana)
+# 3. PCL-5 (Criterio A + 20 item condizionali sull'ultima settimana)
 # ==========================================
 PCL5_CRITERION_A_PROMPT = (
     "**Hai mai vissuto uno dei seguenti eventi: rischio di morte, minaccia concreta di lesioni gravi o atti di violenza? "
@@ -194,7 +195,7 @@ PCL5_CRITERION_A_PROMPT = (
     "- Assistendo a un evento o gli eventi verificati ad altri.\n"
     "- Apprendendo che l'evento è accaduto a un parente o a un amico stretto.\n"
     "- Sperimentando un'esposizione ripetuta a dettagli estremi di eventi non noti verificati ad altri "
-    "(e.g., i primi soccorritori che raccolgono parti di corpi; gli agenti di polizia ripetutamente esposti a dettagli di abusi su minori)."
+    "(e.g., i primi soccorcorritori che raccolgono parti di corpi; gli agenti di polizia ripetutamente esposti a dettagli di abusi su minori)."
 )
 PCL5_INTRO = (
     "Qui sotto viene riportata una lista di problemi che talvolta le persone presentano in risposta a esperienze "
@@ -230,27 +231,59 @@ PCL5_ITEMS = [
 # 4. RENDERING STREAMLIT
 # ==========================================
 def render_demographics_form() -> dict | None:
-    st.subheader("📋 1. Informazioni Socio-Demografiche")
+    st.subheader("📄 Nota Informativa sullo Studio")
+
+    pdf_path = "nota_informativa.pdf"
+    if not os.path.exists(pdf_path):
+        pdf_candidates = sorted(glob.glob("*.pdf"))
+        if pdf_candidates:
+            pdf_path = pdf_candidates[0]
+
+    if os.path.exists(pdf_path):
+        with open(pdf_path, "rb") as f:
+            pdf_bytes = f.read()
+        if hasattr(st, "pdf"):
+            try:
+                st.pdf(pdf_bytes, height=480)
+            except Exception:
+                st.info("Puoi consultare o salvare la Nota Informativa tramite il pulsante qui sotto.")
+        st.download_button(
+            "📥 Scarica la Nota Informativa (PDF)",
+            data=pdf_bytes,
+            file_name="Nota_Informativa_Studio.pdf",
+            mime="application/pdf",
+        )
+    else:
+        st.warning("Carica il file `nota_informativa.pdf` nella cartella principale del repository per visualizzarlo qui.")
+
+    st.divider()
+    st.subheader("📋 1. Consenso e Informazioni Socio-Demografiche")
+
     with st.form("demographics_form"):
         consent = st.checkbox(
-            "Dichiaro di aver letto l'informativa sullo studio e acconsento al trattamento "
-            "dei dati in forma pseudonimizzata a fini di ricerca scientifica."
+            "Dichiaro di aver letto la Nota Informativa sullo studio sopra riportata e acconsento "
+            "al trattamento dei dati in forma pseudonimizzata a fini di ricerca scientifica."
         )
         c1, c2, c3 = st.columns(3)
         with c1:
-            eta = st.number_input("Età (anni)", min_value=18, max_value=100, value=30, step=1)
+            eta = st.number_input("Età (anni)", min_value=18, max_value=80, value=30, step=1)
             gender = st.selectbox("Genere", ["Femminile", "Maschile", "Non binario / Altro", "Preferisco non rispondere"])
         with c2:
             lingua = st.selectbox("Lingua madre / prevalente", ["Italiano (Madrelingua)", "Italiano (Bilingue)", "Altra lingua (fluente in Italiano)"])
             educazione = st.selectbox(
-                "Livello di Istruzione (Educazione)",
-                ["Licenza Media", "Diploma di Scuola Superiore", "Laurea Triennale", "Laurea Magistrale / Ciclo Unico", "Post-Laurea / Dottorato / Master"],
+                "Livello di Istruzione",
+                [
+                    "Scuola primaria",
+                    "Scuola secondaria di primo grado",
+                    "Scuola secondaria di secondo grado",
+                    "Istituto tecnico superiore",
+                    "Università triennale",
+                    "Università magistrale",
+                    "Dottorato",
+                ],
             )
         with c3:
-            occupazione = st.selectbox(
-                "Occupazione attuale",
-                ["Studente", "Lavoratore dipendente", "Libero professionista / Autonomo", "Disoccupato / In cerca", "Pensionato", "Casalingo/a", "Altro"],
-            )
+            occupazione = st.selectbox("Occupazione", ["SI", "NO"])
             caregiver = st.selectbox("Svolgi ruolo di Caregiver familiare?", ["No", "Sì, part-time / occasionale", "Sì, convivente / principale"])
 
         limitazione = st.selectbox(
@@ -277,52 +310,54 @@ def render_demographics_form() -> dict | None:
 def render_clinical_questionnaires(phase_label: str = "T0_PRE") -> dict | None:
     st.subheader(f"📝 Questionari di Autovalutazione ({'Iniziali' if phase_label == 'T0_PRE' else 'Conclusivi Post-Training'})")
 
-    with st.form(f"clinical_q_{phase_label}"):
-        # --- BDI-II ---
-        st.markdown("### 1. Beck Depression Inventory - II (BDI-II)")
-        st.caption(BDI2_INTRO)
-        bdi_scores = {}
-        bdi_raw_codes = {}
-        for code, title, options in BDI2_ITEMS:
-            idx = st.radio(
-                title,
-                options=list(range(len(options))),
-                format_func=lambda i, opts=options: f"{opts[i][0]} — {opts[i][2]}",
-                index=0,
-                key=f"{phase_label}_{code}",
-            )
-            bdi_raw_codes[code] = options[idx][0]
-            bdi_scores[code] = int(options[idx][1])
-
-        st.divider()
-
-        # --- RRS ---
-        st.markdown("### 2. Ruminative Response Scale (RRS)")
-        st.caption(RRS_INTRO)
-        rrs_answers = {}
-        for code, prompt in RRS_ITEMS:
-            choice = st.radio(
-                prompt,
-                options=list(RRS_OPTIONS.keys()),
-                format_func=lambda x: RRS_OPTIONS[x],
-                horizontal=True,
-                key=f"{phase_label}_{code}",
-            )
-            rrs_answers[code] = int(choice)
-
-        st.divider()
-
-        # --- PCL-5 ---
-        st.markdown("### 3. Posttraumatic Stress Disorder Checklist - 5 (PCL-5)")
-        st.markdown(PCL5_CRITERION_A_PROMPT)
-        pcl_criterion_a = st.radio(
-            "Risposta Criterio A:",
-            options=["NO", "SI"],
-            horizontal=True,
-            key=f"{phase_label}_PCL_CRIT_A",
+    # --- 1. BDI-II ---
+    st.markdown("### 1. Beck Depression Inventory - II (BDI-II)")
+    st.caption(BDI2_INTRO)
+    bdi_scores = {}
+    bdi_raw_codes = {}
+    for code, title, options in BDI2_ITEMS:
+        idx = st.radio(
+            title,
+            options=list(range(len(options))),
+            format_func=lambda i, opts=options: f"{opts[i][0]} — {opts[i][2]}",
+            index=0,
+            key=f"{phase_label}_{code}",
         )
+        bdi_raw_codes[code] = options[idx][0]
+        bdi_scores[code] = int(options[idx][1])
+
+    st.divider()
+
+    # --- 2. RRS ---
+    st.markdown("### 2. Ruminative Response Scale (RRS)")
+    st.caption(RRS_INTRO)
+    rrs_answers = {}
+    for code, prompt in RRS_ITEMS:
+        choice = st.radio(
+            prompt,
+            options=list(RRS_OPTIONS.keys()),
+            format_func=lambda x: RRS_OPTIONS[x],
+            horizontal=True,
+            key=f"{phase_label}_{code}",
+        )
+        rrs_answers[code] = int(choice)
+
+    st.divider()
+
+    # --- 3. PCL-5 (Criterio A -> Parte B visibile solo se SI) ---
+    st.markdown("### 3. Posttraumatic Stress Disorder Checklist - 5 (PCL-5)")
+    st.markdown(PCL5_CRITERION_A_PROMPT)
+    pcl_criterion_a = st.radio(
+        "Risposta Criterio A:",
+        options=["NO", "SI"],
+        index=0,
+        horizontal=True,
+        key=f"{phase_label}_PCL_CRIT_A",
+    )
+
+    pcl_answers = {}
+    if pcl_criterion_a == "SI":
         st.caption(PCL5_INTRO)
-        pcl_answers = {}
         for code, prompt in PCL5_ITEMS:
             choice = st.radio(
                 prompt,
@@ -333,37 +368,49 @@ def render_clinical_questionnaires(phase_label: str = "T0_PRE") -> dict | None:
             )
             pcl_answers[code] = int(choice)
 
-        if st.form_submit_button("✅ Conferma e Salva Questionari", type="primary"):
-            bdi_total = sum(bdi_scores.values())
-            rrs_total = sum(rrs_answers.values())
-            rrs_brooding = sum(v for k, v in rrs_answers.items() if k in RRS_BROODING_IDX)
-            rrs_reflection = sum(v for k, v in rrs_answers.items() if k in RRS_REFLECTION_IDX)
+    st.divider()
+    if st.button("✅ Conferma e Salva Questionari", type="primary", key=f"{phase_label}_submit_btn"):
+        bdi_total = sum(bdi_scores.values())
+        rrs_total = sum(rrs_answers.values())
+        rrs_brooding = sum(v for k, v in rrs_answers.items() if k in RRS_BROODING_IDX)
+        rrs_reflection = sum(v for k, v in rrs_answers.items() if k in RRS_REFLECTION_IDX)
 
+        if pcl_criterion_a == "SI" and pcl_answers:
             pcl_vals = list(pcl_answers.values())
-            pcl_total = sum(pcl_vals)
-
-            return {
-                "completed_at": datetime.now().isoformat(timespec="seconds"),
-                "phase": phase_label,
-                "BDI2": {
-                    "total": bdi_total,
-                    "items": bdi_scores,
-                    "raw_codes": bdi_raw_codes,  # conserva anche 1a/1b, 2a/2b, 3a/3b per Sonno e Appetito
-                },
-                "RRS": {
-                    "total": rrs_total,
-                    "brooding": rrs_brooding,
-                    "reflection": rrs_reflection,
-                    "items": rrs_answers,
-                },
-                "PCL5": {
-                    "criterion_A": pcl_criterion_a,
-                    "total": pcl_total,
-                    "cluster_B": sum(pcl_vals[0:5]),
-                    "cluster_C": sum(pcl_vals[5:7]),
-                    "cluster_D": sum(pcl_vals[7:14]),
-                    "cluster_E": sum(pcl_vals[14:20]),
-                    "items": pcl_answers,
-                },
+            pcl_data = {
+                "criterion_A": "SI",
+                "total": sum(pcl_vals),
+                "cluster_B": sum(pcl_vals[0:5]),
+                "cluster_C": sum(pcl_vals[5:7]),
+                "cluster_D": sum(pcl_vals[7:14]),
+                "cluster_E": sum(pcl_vals[14:20]),
+                "items": pcl_answers,
             }
+        else:
+            pcl_data = {
+                "criterion_A": "NO",
+                "total": 0,
+                "cluster_B": 0,
+                "cluster_C": 0,
+                "cluster_D": 0,
+                "cluster_E": 0,
+                "items": {},
+            }
+
+        return {
+            "completed_at": datetime.now().isoformat(timespec="seconds"),
+            "phase": phase_label,
+            "BDI2": {
+                "total": bdi_total,
+                "items": bdi_scores,
+                "raw_codes": bdi_raw_codes,
+            },
+            "RRS": {
+                "total": rrs_total,
+                "brooding": rrs_brooding,
+                "reflection": rrs_reflection,
+                "items": rrs_answers,
+            },
+            "PCL5": pcl_data,
+        }
     return None
