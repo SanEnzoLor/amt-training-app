@@ -30,7 +30,7 @@ ARM_CONFIG = {
         "protocol": "c-MeST",
         "name": "Programma A — Allenamento alla Specificità della Memoria (c-MeST)",
         "total_sessions": 7,
-        "estimated_duration_min": "15–20 minuti per sessione",
+        "estimated_duration_min": "15-20",
         "cadence_label": f"Ogni {SESSION_INTERVAL_DAYS} giorni circa (non vincolante)",
         "purpose": (
             "Questo training cognitivo ha lo scopo di allenare la capacità di recuperare "
@@ -42,7 +42,7 @@ ARM_CONFIG = {
         "protocol": "MemFlex",
         "name": "Programma B — Allenamento alla Flessibilità della Memoria (MemFlex)",
         "total_sessions": 8,
-        "estimated_duration_min": "15–20 minuti per sessione",
+        "estimated_duration_min": "15-20",
         "cadence_label": f"Ogni {SESSION_INTERVAL_DAYS} giorni circa (non vincolante)",
         "purpose": (
             "Questo training cognitivo ha lo scopo di potenziare il **bilanciamento**, l'**elaborazione dei dettagli** "
@@ -55,7 +55,7 @@ ARM_CONFIG = {
         "protocol": "Controllo",
         "name": "Programma C — Monitoraggio Longitudinale (Gruppo di Controllo)",
         "total_sessions": 0,
-        "estimated_duration_min": "10–15 minuti (solo valutazione finale)",
+        "estimated_duration_min": "10-15",
         "cadence_label": f"Secondo accesso previsto tra circa {CONTROL_WAIT_DAYS} giorni",
         "purpose": (
             "Sei stato assegnato al gruppo di monitoraggio longitudinale. In questa fase non dovrai svolgere "
