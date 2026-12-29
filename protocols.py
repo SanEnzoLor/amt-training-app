@@ -61,14 +61,14 @@ def build_session_trials(protocol: str, session_num: int, stimuli_list: list[dic
             if req_mem == 1:
                 detail = (
                     f"Pensa alla parola **{word.upper()}** e racconta un **singolo evento specifico** "
-                    "della tua vita (durato meno di un giorno, avvenuto almeno una settimana fa in un luogo e momento precisi). "
+                    "della tua vita (durato meno di un giorno, avvenuto più di una settimana fa in un luogo e momento precisi). "
                     "Raccontalo al passato specificando **quando, dove e con chi** eri."
                 )
             else:
                 detail = (
                     f"Pensa alla parola **{word.upper()}**. In questa sessione ti chiediamo di recuperare "
                     "**DUE ricordi specifici DIVERSI** legati a questa parola (due episodi distinti, "
-                    "ciascuno durato meno di un giorno). Inizia con il **primo ricordo**."
+                    "ciascuno durato meno di un giorno e avvenuto più di una settimana fa: prima il 1° e poi il 2° episodio)."
                 )
         else:
             if session_num in [1, 2]:
@@ -76,7 +76,7 @@ def build_session_trials(protocol: str, session_num: int, stimuli_list: list[dic
                 title = "MemFlex — Bilanciamento (Ricordo Specifico)"
                 detail = (
                     f"Partendo dalla parola **{word.upper()}**, richiama un **episodio specifico** "
-                    "ben definito nel tempo e nello spazio (durato meno di un giorno), "
+                    "ben definito nel tempo e nello spazio (durato meno di un giorno e avvenuto più di una settimana fa), "
                     "soffermandoti sugli aspetti piacevoli o neutri dell'evento."
                 )
             elif session_num in [3, 4]:
@@ -84,6 +84,7 @@ def build_session_trials(protocol: str, session_num: int, stimuli_list: list[dic
                 title = "MemFlex — Elaborazione (Dettagli ed Emozioni)"
                 detail = (
                     f"Partendo dalla parola **{word.upper()}**, racconta un **episodio specifico** "
+                    "(durato meno di un giorno e avvenuto più di una settimana fa) "
                     "arricchendolo con **dettagli sensoriali** (immagini, suoni, sensazioni) ed **emotivi**."
                 )
             else:
@@ -93,7 +94,7 @@ def build_session_trials(protocol: str, session_num: int, stimuli_list: list[dic
                     detail = (
                         f"Istruzione: **SPECIFICO** (utile per risolvere problemi o relazionarsi).\n\n"
                         f"Legato alla parola **{word.upper()}**, racconta **un singolo episodio preciso** "
-                        "avvenuto in un giorno e un luogo determinati."
+                        "avvenuto in un giorno e un luogo determinati (più di una settimana fa)."
                     )
                 else:
                     target_type = "CATEGORICA"
@@ -185,17 +186,26 @@ def evaluate_response_clinical(
                 ),
             }
 
-    # 2. Controllo Data / Tempo Verbale rispetto alla Sessione (FUTURO o TROPPO_RECENTE <= 7gg)
+    # 2. Controllo Data / Tempo Verbale rispetto alla Sessione
+    # - FUTURO vale per tutti i trial
+    # - TROPPO_RECENTE (<= 7gg) vale solo per i trial che richiedono un episodio SPECIFICA
     t_flag = temporal_info.get("temporal_flag", "NESSUNA_DATA") if temporal_info else "NESSUNA_DATA"
     ext_date = temporal_info.get("extracted_date", "") if temporal_info else ""
     ext_phrase = temporal_info.get("matched_phrase", "") if temporal_info else ""
 
-    if t_flag in ["FUTURO", "TROPPO_RECENTE"]:
+    has_temporal_violation = (t_flag == "FUTURO") or (t_flag == "TROPPO_RECENTE" and trial.target_type == "SPECIFICA")
+
+    if has_temporal_violation:
         ref_str = f"`{ext_date}`, rif. *'{ext_phrase}'*" if ext_date else f"rif. *'{ext_phrase}'*"
         date_desc = (
             f"un evento **futuro** ({ref_str})"
             if t_flag == "FUTURO"
             else f"un evento **troppo recente** ({ref_str}, entro l'ultima settimana fino a oggi)"
+        )
+        target_reminder = (
+            "un **ricordo autobiografico passato** avvenuto **più di una settimana fa**"
+            if trial.target_type == "SPECIFICA"
+            else "esperienze **passate** ricorrenti (non proiettate nel futuro)"
         )
 
         # 2a. Modello certo su OMISSIONE/ERRORE -> segnala futuro/troppo recente
@@ -208,8 +218,7 @@ def evaluate_response_clinical(
                     "flag_reason": "",
                     "feedback": (
                         f"📅 **Attenzione al riferimento temporale (Tentativo 2/2):** Il racconto si riferisce a {date_desc}.\n\n"
-                        "Serve un **ricordo autobiografico passato** avvenuto **più di una settimana fa**. "
-                        "Prova a raccontare un episodio più lontano nel tempo."
+                        f"In questo esercizio serve {target_reminder}. Prova a riformulare la risposta."
                         + exp_block
                     ),
                 }
@@ -226,7 +235,7 @@ def evaluate_response_clinical(
                     ),
                 }
 
-        # 2b. Modello incerto (< 0.55) -> flusso standard (chiarimento -> flag psicologo)
+        # 2b. Modello incerto (< 0.55) -> flusso standard (chiarimento -> flag)
         elif not above_thresh:
             if not is_clarification_step:
                 return {
@@ -236,8 +245,8 @@ def evaluate_response_clinical(
                     "flag_reason": "",
                     "feedback": (
                         f"🤔 **Vorrei un piccolo chiarimento** (confidenza modello: {conf:.0%} < 55%).\n\n"
-                        "Puoi chiarire meglio **quando è successo esattamente l'episodio** (assicurandoti che sia un evento passato "
-                        "avvenuto più di una settimana fa) e aggiungere qualche dettaglio su dove ti trovavi e cosa è accaduto?"
+                        f"Puoi chiarire meglio **quando si colloca il ricordo** (assicurandoti che riguardi {target_reminder}) "
+                        "e aggiungere qualche dettaglio in più?"
                         + exp_block
                     ),
                 }
@@ -252,12 +261,12 @@ def evaluate_response_clinical(
                     ),
                     "feedback": (
                         "📝 **Grazie per il chiarimento.** Abbiamo registrato il racconto e i riferimenti temporali "
-                        "per valutarli insieme al **team di ricerca**. Proseguiamo con il prossimo passaggio."
+                        "per la revisione da parte del **team di ricerca**. Proseguiamo con il prossimo passaggio."
                         + exp_block
                     ),
                 }
 
-        # 2c. Modello certo (>= 0.55) su un'altra categoria -> flag psicologo
+        # 2c. Modello certo (>= 0.55) su un'altra categoria -> flag per revisione
         else:
             return {
                 "status": "FLAGGED_FOR_PSYCHOLOGIST",
@@ -265,11 +274,11 @@ def evaluate_response_clinical(
                 "psychologist_flag": True,
                 "flag_reason": (
                     f"Tempo {t_flag} ({ext_date or ext_phrase}) con predizione certa "
-                    f"{pred_label} ({conf:.2f}) — richiesto parere team ricerca"
+                    f"{pred_label} ({conf:.2f}) — richiesta revisione team ricerca"
                 ),
                 "feedback": (
-                    "📝 **Grazie per il racconto.** Abbiamo rilevato un riferimento temporale particolare "
-                    "e lo abbiamo segnalato affinché il **team di ricerca possa valutarlo insieme a te**. "
+                    "📝 **Grazie per il racconto.** Abbiamo registrato la tua risposta e il riferimento temporale "
+                    "affinché il **team di ricerca possa valutarli in fase di analisi**. "
                     "Proseguiamo con il prossimo passaggio."
                     + exp_block
                 ),
@@ -311,7 +320,7 @@ def evaluate_response_clinical(
                 ),
                 "feedback": (
                     "📝 **Grazie per il chiarimento.** Il tuo racconto presenta alcune sfumature particolari "
-                    "che abbiamo segnalato affinché il **team di ricerca possa valutarlo direttamente insieme a te**. "
+                    "che abbiamo registrato per la valutazione in fase di analisi da parte del **team di ricerca**. "
                     "Proseguiamo pure con il prossimo passaggio."
                     + exp_block
                 ),
