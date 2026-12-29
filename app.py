@@ -207,7 +207,7 @@ elif st.session_state.stage == "BRIEFING":
             f"Programma: {arm_meta['name']}\n"
             f"Sessioni totali previste: {prof['total_sessions']}\n"
             f"Cadenza consigliata: {arm_meta['cadence_label']}\n"
-            f"Durata indicativa: {arm_meta['estimated_duration_min']} min\n
+            f"Durata indicativa: {arm_meta['estimated_duration_min']} min\n"
         )
         st.download_button(
             "💾 Scarica Promemoria con il tuo Codice (.txt)",
