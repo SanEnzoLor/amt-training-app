@@ -181,7 +181,7 @@ def evaluate_response_clinical(
                 "flag_reason": f"Possibile duplicazione 2° ricordo (Cosine Sim = {cosine_sim_with_mem1:.2f})",
                 "feedback": (
                     "ℹ️ Hai completato i tentativi per il secondo ricordo. "
-                    "Lo psicologo potrà rivedere insieme a te i due racconti. Passiamo allo stimolo successivo."
+                    "Il team di ricerca registrerà la risposta per le analisi dello studio. Passiamo allo stimolo successivo."
                 ),
             }
 
@@ -252,7 +252,7 @@ def evaluate_response_clinical(
                     ),
                     "feedback": (
                         "📝 **Grazie per il chiarimento.** Abbiamo registrato il racconto e i riferimenti temporali "
-                        "per valutarli insieme allo **psicologo**. Proseguiamo con il prossimo passaggio."
+                        "per valutarli insieme al **team di ricerca**. Proseguiamo con il prossimo passaggio."
                         + exp_block
                     ),
                 }
@@ -265,11 +265,11 @@ def evaluate_response_clinical(
                 "psychologist_flag": True,
                 "flag_reason": (
                     f"Tempo {t_flag} ({ext_date or ext_phrase}) con predizione certa "
-                    f"{pred_label} ({conf:.2f}) — richiesto parere psicologo"
+                    f"{pred_label} ({conf:.2f}) — richiesto parere team ricerca"
                 ),
                 "feedback": (
                     "📝 **Grazie per il racconto.** Abbiamo rilevato un riferimento temporale particolare "
-                    "e lo abbiamo segnalato affinché lo **psicologo possa valutarlo insieme a te**. "
+                    "e lo abbiamo segnalato affinché il **team di ricerca possa valutarlo insieme a te**. "
                     "Proseguiamo con il prossimo passaggio."
                     + exp_block
                 ),
@@ -311,7 +311,7 @@ def evaluate_response_clinical(
                 ),
                 "feedback": (
                     "📝 **Grazie per il chiarimento.** Il tuo racconto presenta alcune sfumature particolari "
-                    "che abbiamo segnalato affinché lo **psicologo possa valutarlo direttamente insieme a te**. "
+                    "che abbiamo segnalato affinché il **team di ricerca possa valutarlo direttamente insieme a te**. "
                     "Proseguiamo pure con il prossimo passaggio."
                     + exp_block
                 ),
