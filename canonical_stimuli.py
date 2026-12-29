@@ -3,30 +3,77 @@ import pandas as pd
 
 class CanonicalStimuliProvider:
     """
-    Estrae in modo 100% deterministico da ANEW_ita.csv le parole stimolo
-    nel range canonico, garantendo:
-    - stessa identica sequenza di parole per tutti i soggetti dello stesso gruppo/sessione;
-    - nessuna parola ripetuta tra una sessione e le successive.
+    Estrae da ANEW_ita.csv le parole stimolo usando i range derivati da ANEW_ita.ipynb
+    per le parole base (Positive vs Negative) e, per le Neutre, gli stessi criteri con
+    M_Val strettamente compreso tra M_Val_max delle negative (3.50) e M_Val_min delle positive (7.05).
     """
+
+    POS_VAL_RANGE = (7.05, 8.55)
+    NEG_VAL_RANGE = (2.00, 3.50)
+    NEU_VAL_RANGE = (3.51, 7.04)  # > max(NEG) e < min(POS)
+
+    ENV_RANGES = {
+        "M_Fam": (5.40, 8.40),
+        "M_Con": (3.40, 5.80),
+        "M_Ima": (4.80, 7.40),
+        "M_Aro": (3.40, 7.20),
+        "M_Dom": (3.30, 7.30),
+        "Ln_Colfis": (2.10, 6.10),
+        "N_OrtNeig": (0.50, 7.00),
+    }
+
     def __init__(self, csv_path: str = "ANEW_ita.csv"):
         df = pd.read_csv(csv_path)
         if len(df.columns) == 1:
             df = pd.read_csv(csv_path, sep=";")
         df.columns = [c.strip() for c in df.columns]
 
-        for col in ["Num_AN", "M_Val", "SD_Val", "M_Aro", "M_Dom", "M_Fam", "M_Ima", "M_Con", "Ln_Colfis"]:
+        num_cols = [
+            "Num_AN", "M_Val", "SD_Val", "M_Aro", "SD_Aro",
+            "M_Dom", "SD_Dom", "M_Fam", "SD_Fam", "M_Ima", "SD_Ima",
+            "M_Con", "SD_Con", "Ln_Colfis", "N_OrtNeig",
+        ]
+        for col in num_cols:
             if col in df.columns:
                 if df[col].dtype == object:
                     df[col] = df[col].astype(str).str.replace(",", ".", regex=False)
                 df[col] = pd.to_numeric(df[col], errors="coerce")
 
-        df = df.dropna(subset=["Ita_Word", "M_Val", "M_Aro", "M_Dom"]).reset_index(drop=True)
+        self.df = df.dropna(subset=["Ita_Word", "M_Val", "M_Aro", "M_Dom"]).reset_index(drop=True)
+        self.pos_pool = self._build_pool("Positiva", self.POS_VAL_RANGE)
+        self.neu_pool = self._build_pool("Neutra", self.NEU_VAL_RANGE)
+        self.neg_pool = self._build_pool("Negativa", self.NEG_VAL_RANGE)
 
-        # Range canonico ad alta familiarità, frequenza e immaginabilità, ordinato per minor varianza normativa (SD_Val)
-        common = (df["M_Fam"] >= 5.5) & (df["Ln_Colfis"] >= 2.5) & (df["M_Ima"] >= 4.8)
-        self.pos_pool = df[common & df["M_Val"].between(7.0, 8.8) & df["M_Aro"].between(3.5, 7.5)].sort_values(by=["SD_Val", "Num_AN"]).reset_index(drop=True)
-        self.neu_pool = df[common & df["M_Val"].between(4.5, 5.5) & df["M_Aro"].between(3.0, 6.5)].sort_values(by=["SD_Val", "Num_AN"]).reset_index(drop=True)
-        self.neg_pool = df[common & df["M_Val"].between(1.8, 3.5) & df["M_Aro"].between(4.0, 7.5)].sort_values(by=["SD_Val", "Num_AN"]).reset_index(drop=True)
+    def _build_pool(self, valence_tag: str, val_range: tuple[float, float]) -> pd.DataFrame:
+        df = self.df
+        lo_v, hi_v = val_range
+        if valence_tag == "Neutra":
+            val_mask = (df["M_Val"] > self.NEG_VAL_RANGE[1]) & (df["M_Val"] < self.POS_VAL_RANGE[0])
+        else:
+            val_mask = df["M_Val"].between(lo_v, hi_v, inclusive="both")
+
+        tiers = [
+            ["M_Fam", "M_Con", "M_Ima", "M_Aro", "M_Dom", "Ln_Colfis", "N_OrtNeig"],
+            ["M_Fam", "M_Ima", "M_Aro", "M_Dom", "Ln_Colfis"],
+            ["M_Fam", "M_Aro", "M_Dom"],
+        ]
+        for cols in tiers:
+            mask = val_mask.copy()
+            for col in cols:
+                if col in df.columns and df[col].notna().any():
+                    lo, hi = self.ENV_RANGES[col]
+                    mask &= df[col].between(lo, hi, inclusive="both")
+            sub = df[mask].copy()
+            if len(sub) >= 24:
+                if valence_tag == "Neutra":
+                    # Privilegia parole vicine al centro della fascia neutra e a bassa varianza
+                    sub["_neu_dist"] = (sub["M_Val"] - 5.275).abs()
+                    sub = sub.sort_values(by=["_neu_dist", "SD_Val", "Num_AN"]).drop(columns=["_neu_dist"])
+                else:
+                    sub = sub.sort_values(by=["SD_Val", "Num_AN"])
+                return sub.reset_index(drop=True)
+
+        return df[val_mask].sort_values(by=["SD_Val", "Num_AN"]).reset_index(drop=True)
 
     def _slice_records(self, pool: pd.DataFrame, start: int, count: int, valence_tag: str) -> list[dict]:
         sub = pool.iloc[start : start + count]
@@ -40,20 +87,14 @@ class CanonicalStimuliProvider:
                 "M_Dom": round(float(r["M_Dom"]), 2),
                 "M_Con": round(float(r["M_Con"]), 2) if pd.notna(r.get("M_Con")) else None,
                 "M_Ima": round(float(r["M_Ima"]), 2) if pd.notna(r.get("M_Ima")) else None,
+                "M_Fam": round(float(r["M_Fam"]), 2) if pd.notna(r.get("M_Fam")) else None,
+                "Ln_Colfis": round(float(r["Ln_Colfis"]), 2) if pd.notna(r.get("Ln_Colfis")) else None,
+                "N_OrtNeig": float(r["N_OrtNeig"]) if pd.notna(r.get("N_OrtNeig")) else None,
             }
             for _, r in sub.iterrows()
         ]
 
     def get_session_stimuli(self, protocol: str, session_num: int) -> list[dict]:
-        """
-        Restituisce la lista ordinata e intercalata di parole stimolo per la sessione corrente:
-        - c-MeST:
-          * Sessioni 1–3 (1 ricordo/parola): 3 Positive + 3 Neutre + 3 Negative = 9 parole (9 ricordi)
-          * Sessioni 4–7 (2 ricordi/parola): 2 Positive + 2 Neutre + 2 Negative = 6 parole (12 ricordi)
-        - MemFlex:
-          * Sessioni 1–4 (Bilanciamento & Elaborazione): 4 Positive + 4 Neutre = 8 parole
-          * Sessioni 5–8 (Flessibilità Specifica/Categorica): 3 Positive + 3 Neutre + 3 Negative = 9 parole
-        """
         if protocol == "c-MeST":
             pos_offset = sum(3 if s <= 3 else 2 for s in range(1, session_num))
             count = 3 if session_num <= 3 else 2
