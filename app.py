@@ -31,17 +31,29 @@ def get_db() -> GitHubPrivateDB:
     )
 
 
-@st.cache_resource(show_spinner="Inizializzazione modelli linguistici in corso (attendere ~20s al primo avvio)...")
+@st.cache_resource(show_spinner=False)
 def get_ai_engines():
-    evaluator = AMTSoftEnsembleEvaluator(
-        hf_repo_id=st.secrets["HF_MODEL_REPO"],
-        hf_token=st.secrets["HF_TOKEN"],
-        confidence_threshold=CONFIDENCE_THRESHOLD,
-    )
-    analyzer = ClinicalNLPAnalyzer(anew_csv_path="ANEW_ita.csv")
-    whisper_provider = st.secrets.get("WHISPER_PROVIDER", "groq")
-    whisper_key = st.secrets.get("GROQ_API_KEY") or st.secrets.get("OPENAI_API_KEY", "")
-    transcriber = CloudWhisperTranscriber(api_key=whisper_key, provider=whisper_provider) if whisper_key else None
+    prog = st.progress(0.0, text="Inizializzazione modelli linguistici (primo avvio)...")
+    try:
+        def _on_fold(idx: int, total: int):
+            prog.progress(
+                (idx - 1) / total,
+                text=f"Caricamento modello linguistico: Fold {idx} di {total}...",
+            )
+
+        evaluator = AMTSoftEnsembleEvaluator(
+            hf_repo_id=st.secrets["HF_MODEL_REPO"],
+            hf_token=st.secrets["HF_TOKEN"],
+            confidence_threshold=CONFIDENCE_THRESHOLD,
+            progress_callback=_on_fold,
+        )
+        prog.progress(0.92, text="Caricamento analizzatore linguistico italiano...")
+        analyzer = ClinicalNLPAnalyzer(anew_csv_path="ANEW_ita.csv")
+        whisper_provider = st.secrets.get("WHISPER_PROVIDER", "groq")
+        whisper_key = st.secrets.get("GROQ_API_KEY") or st.secrets.get("OPENAI_API_KEY", "")
+        transcriber = CloudWhisperTranscriber(api_key=whisper_key, provider=whisper_provider) if whisper_key else None
+    finally:
+        prog.empty()
     return evaluator, analyzer, transcriber
 
 
@@ -195,6 +207,7 @@ elif st.session_state.stage == "BRIEFING":
             f"Programma: {arm_meta['name']}\n"
             f"Sessioni totali previste: {prof['total_sessions']}\n"
             f"Cadenza consigliata: {arm_meta['cadence_label']}\n"
+            f"Durata indicativa: {arm_meta['estimated_duration_min']} min\n
         )
         st.download_button(
             "💾 Scarica Promemoria con il tuo Codice (.txt)",
@@ -207,8 +220,8 @@ elif st.session_state.stage == "BRIEFING":
         st.markdown(f"#### {arm_meta['name']}")
         st.markdown(f"**Scopo dell'attività:** {arm_meta['purpose']}")
         c1, c2, c3 = st.columns(3)
-        c1.metric("Durata per sessione", arm_meta["estimated_duration_min"])
-        c2.metric("Sessioni Totali", prof["total_sessions"])
+        c1.metric("Durata sessione (min)", arm_meta["estimated_duration_min"])
+        c2.metric("Sessioni totali", prof["total_sessions"])
         if arm != "C":
             next_s = int(prof["completed_sessions"]) + 1
             c3.metric("Sessione Corrente", f"{next_s} di {prof['total_sessions']}")
